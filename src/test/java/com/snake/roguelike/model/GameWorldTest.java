@@ -216,7 +216,6 @@ public class GameWorldTest {
     void testEatAppleIncreasesScoreAndGrowsSnake() {
         Point snakeSpawn = new Point(10, 10);
         Snake snake = new Snake(snakeSpawn, 3, Direction.RIGHT);
-        LevelGenerator level = new LevelGenerator(20, 20);
         Set<Point> obstacles = new HashSet<>();
         GameWorld world = new GameWorld(20, 20, snake, obstacles, GameState.READY);
 
@@ -227,5 +226,105 @@ public class GameWorldTest {
 
         assertEquals(10, world.getScore());
         assertEquals(4, world.getSnake().getLength());
+    }
+
+    @Test
+    void testInvertedControlsExecution() {
+        Snake snake = new Snake(new Point(10, 10), 3, Direction.RIGHT);
+        Set<Point> obstacles = new HashSet<>();
+        GameWorld world = new GameWorld(20, 20, snake, obstacles, GameState.READY);
+
+        world.start();
+
+        world.applyEffect(EffectType.INVERTED_CONTROLS, 10);
+
+        world.tick(Direction.UP);
+
+        assertEquals(new Point(10, 11), world.getSnake().getHead());
+        assertEquals(Direction.DOWN, world.getSnake().getDirection());
+    }
+
+    @Test
+    void testIceDriftTwoTickTurn() {
+        Snake snake = new Snake(new Point(10, 10), 3, Direction.RIGHT);
+        Set<Point> obstacles = new HashSet<>();
+        GameWorld world = new GameWorld(20, 20, snake, obstacles, GameState.READY);
+
+        world.start();
+
+        world.applyEffect(EffectType.ICE_DRIFT, 10);
+
+        world.tick(Direction.DOWN);
+        assertEquals(new Point(11, 10), world.getSnake().getHead());
+        assertEquals(Direction.RIGHT, world.getSnake().getDirection());
+
+        world.tick(Direction.DOWN);
+
+        assertEquals(new Point(11, 11), world.getSnake().getHead());
+        assertEquals(Direction.DOWN, world.getSnake().getDirection());
+    }
+
+    @Test
+    void testGhostModeAsphyxiationInWall() {
+        Snake snake = new Snake(new Point(10, 10), 3, Direction.RIGHT);
+        Set<Point> obstacles = new HashSet<>();
+        obstacles.add(new Point(11, 10));
+        GameWorld world = new GameWorld(20, 20, snake, obstacles, GameState.READY);
+
+        world.start();
+
+        world.applyEffect(EffectType.GHOST_MODE, 1);
+
+        world.tick(Direction.RIGHT);
+
+        assertEquals(GameState.GAME_OVER, world.getState());
+    }
+
+    @Test
+    void testItemCollectionAppliesEffectAndTicksDown() {
+        Snake snake = new Snake(new Point(10, 10), 3, Direction.RIGHT);
+        Set<Point> obstacles = new HashSet<>();
+        GameWorld world = new GameWorld(20, 20, snake, obstacles, GameState.READY);
+        world.setItemForTesting(new Item.BonusBerry(new Point(11, 10), BonusType.CHRONO_SLOW, 40));
+
+        world.start();
+
+        world.tick(Direction.RIGHT);
+
+        assertTrue(world.hasEffect(EffectType.CHRONO_SLOW));
+        assertEquals(39, world.getActiveEffects().get(EffectType.CHRONO_SLOW).remainingTicks());
+
+        world.tick(Direction.RIGHT);
+
+        assertEquals(38, world.getActiveEffects().get(EffectType.CHRONO_SLOW).remainingTicks());
+    }
+
+    @Test
+    void testGhostModePhasingAndWrap() {
+        Snake snake = new Snake(new Point(10, 10), 3, Direction.RIGHT);
+        Set<Point> obstacles = new HashSet<>();
+        obstacles.add(new Point(11, 10));
+        GameWorld world = new GameWorld(20, 20, snake, obstacles, GameState.READY);
+
+        world.start();
+
+        world.applyEffect(EffectType.GHOST_MODE, 20);
+
+        world.tick(Direction.RIGHT);
+
+        assertEquals(new Point(11, 10), world.getSnake().getHead());
+        assertEquals(GameState.PLAYING, world.getState());
+
+        Snake snake1 = new Snake(new Point(19, 5), 3, Direction.RIGHT);
+        GameWorld world1 = new GameWorld(20, 20, snake1, obstacles, GameState.READY);
+
+        world1.start();
+
+        world1.applyEffect(EffectType.GHOST_MODE, 20);
+
+        world1.tick(Direction.RIGHT);
+
+        assertEquals(new Point(0, 5), world1.getSnake().getHead());
+        assertEquals(GameState.PLAYING, world1.getState());
     }
 }

@@ -17,6 +17,8 @@ public class GameWorld {
     private int pendingGrowth;
     private Item currentItem;
     private final ItemSpawner itemSpawner;
+    private final Map<EffectType, StatusEffect> activeEffects = new EnumMap<>(EffectType.class);
+    private boolean isIceDrifting = false;
 
     GameWorld(int width, int height, Snake snake, Set<Point> obstacles, GameState initialState, ItemSpawner itemSpawner) {
         if (width < 10)
@@ -52,37 +54,16 @@ public class GameWorld {
         if (this.state != PLAYING)
             return;
 
-        Direction effectiveDirection = snake.getDirection();
-        if (requestedDirection != null && !snake.getDirection().isOpposite(requestedDirection)){
-            effectiveDirection = requestedDirection;
-            snake.setDirection(requestedDirection);
-        }
+        Direction effectiveDirection = resolveEffectiveDirection(requestedDirection, snake.getDirection());
+        snake.setDirection(effectiveDirection);
 
         Point currentHead = snake.getHead();
-        Point nextHead = currentHead.move(effectiveDirection);
-        if (!nextHead.isWithinBounds(this.width, this.height)) {
-            this.state = GAME_OVER;
-            return;
-        }
-
-        if (this.obstacles.contains(nextHead)) {
-            this.state = GAME_OVER;
-            return;
-        }
+        Point nextHead = calculateNextHead(currentHead, effectiveDirection);
 
         boolean isItemCollected = (currentItem != null && nextHead.equals(currentItem.position()));
+        boolean willGrow = (isItemCollected && currentItem.growthSegments() > 0) || pendingGrowth > 0;
 
-        boolean willGrow = false;
-
-        if (isItemCollected){
-            if (currentItem.growthSegments() > 0) {
-                willGrow = true;
-            }
-        } else if (pendingGrowth > 0) {
-            willGrow = true;
-        }
-
-        if (snake.willCollideWithSelf(nextHead, willGrow)) {
+        if (validateCollisions(nextHead, willGrow) == GAME_OVER) {
             this.state = GAME_OVER;
             return;
         }
@@ -96,18 +77,37 @@ public class GameWorld {
             int extraGrowth = currentItem.growthSegments() - (willGrow ? 1 : 0);
             pendingGrowth += max(0, extraGrowth);
 
+            switch(currentItem) {
+                case Item.NormalApple apple: {
+                    break;
+                }
+                case Item.CursedApple cursed: {
+                    applyEffect(EffectType.fromDebuff(cursed.debuff()), cursed.durationTicks());
+                    break;
+                }
+                case Item.BonusBerry berry: {
+                    applyEffect(EffectType.fromBonus(berry.bonus()), berry.durationTicks());
+                    break;
+                }
+                case Item.MysteryOrb orb: {
+                    Random random = new Random();
+                    EffectType[] allEffects = EffectType.values();
+                    EffectType chosen = allEffects[random.nextInt(allEffects.length)];
+                    applyEffect(chosen, 40);
+                    break;
+                }
+            }
+
             Set<Point> activeItemsSet = new HashSet<>();
 
             Optional<Item> newItem = this.itemSpawner.spawnRandomItem(width, height, snake, obstacles, activeItemsSet);
 
-            if (newItem.isPresent()) {
-                currentItem = newItem.get();
-            } else {
-                currentItem = null;
-            }
+            currentItem = newItem.orElse(null);
         } else if (willGrow && pendingGrowth > 0) {
             pendingGrowth--;
         }
+
+        tickEffects();
     }
 
     public void start() {
@@ -135,6 +135,93 @@ public class GameWorld {
 
     void setItemForTesting(Item item) {
         this.currentItem = item;
+    }
+
+    Direction resolveEffectiveDirection(Direction requestedDir, Direction currentDir) {
+        Direction targetDir = (requestedDir != null) && (requestedDir != currentDir.inverted()) ? requestedDir : currentDir;
+
+        if (hasEffect(EffectType.INVERTED_CONTROLS) && requestedDir != null) {
+            Direction inverted = requestedDir.inverted();
+
+            if (!currentDir.isOpposite(inverted)) {
+                targetDir = inverted;
+            } else {
+                targetDir = currentDir;
+            }
+        }
+        if (hasEffect(EffectType.ICE_DRIFT)) {
+            if (targetDir != currentDir) {
+                if (!isIceDrifting) {
+                    isIceDrifting = true;
+                    return currentDir;
+                } else {
+                    isIceDrifting = false;
+                    return targetDir;
+                }
+            } else {
+                isIceDrifting = false;
+                return currentDir;
+            }
+        } else {
+            isIceDrifting = false;
+            return targetDir;
+        }
+
+    }
+
+    public boolean hasEffect(EffectType type) {
+        return activeEffects.containsKey(type);
+    }
+
+    public void applyEffect(EffectType type, int durationTicks) {
+        if (activeEffects.containsKey(type)) {
+            StatusEffect existing = activeEffects.get(type);
+
+            StatusEffect updated = existing.extend(durationTicks);
+
+            activeEffects.put(type, updated);
+        } else {
+            StatusEffect newEffect = new StatusEffect(type, durationTicks);
+            activeEffects.put(type, newEffect);
+        }
+    }
+
+    Point calculateNextHead(Point currentHead, Direction effectiveDir) {
+        Point rawHead = currentHead.move(effectiveDir);
+
+        if (hasEffect(EffectType.GHOST_MODE)) {
+            int wrappedX = (rawHead.x() % width + width) % width;
+            int wrappedY = (rawHead.y() % height + height) % height;
+            return new Point(wrappedX, wrappedY);
+        } else {
+            return rawHead;
+        }
+    }
+
+    GameState validateCollisions(Point nextHead, boolean willGrow) {
+        if (hasEffect(EffectType.GHOST_MODE))
+            return PLAYING;
+
+        if (!nextHead.isWithinBounds(width, height))
+            return GAME_OVER;
+
+        if (obstacles.contains(nextHead))
+            return GAME_OVER;
+
+        if (snake.willCollideWithSelf(nextHead, willGrow))
+            return GAME_OVER;
+
+        return PLAYING;
+    }
+
+    private void tickEffects() {
+        activeEffects.replaceAll(((effectType, statusEffect) -> statusEffect.decrement()));
+
+        activeEffects.values().removeIf(StatusEffect::isExpired);
+
+        if (!hasEffect(EffectType.GHOST_MODE) &&  obstacles.contains(snake.getHead())) {
+            this.state = GAME_OVER;
+        }
     }
 
     public int getWidth() {
@@ -167,5 +254,9 @@ public class GameWorld {
 
     public Optional<Item> getCurrentItem() {
         return Optional.ofNullable(this.currentItem);
+    }
+
+    public Map<EffectType, StatusEffect> getActiveEffects() {
+        return Collections.unmodifiableMap(this.activeEffects);
     }
 }
